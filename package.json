@@ -1,0 +1,9 @@
+{
+  "name": "postureguard",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Real-time multi-person webcam posture, age range, and gender checker running 100% on-device",
+  "scripts": {
+    "dev": "python3 -m http.server 8080"
+  }
+}

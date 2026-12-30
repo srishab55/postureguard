@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Age & Gender Engine</title>
+  <script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/dist/face-api.js"></script>
+</head>
+<body>
+  <script>
+    (function () {
+      const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model/';
+      const workCanvas = document.createElement('canvas');
+      const workCtx = workCanvas.getContext('2d', { willReadFrequently: true });
+
+      let initPromise = null;
+      let ready = false;
+      let initError = null;
+
+      async function init() {
+        if (ready) return true;
+        if (initPromise) return initPromise;
+
+        initPromise = (async () => {
+          if (!window.faceapi) {
+            throw new Error('face-api script failed to load');
+          }
+
+          // Prefer WebGL inside this isolated iframe, fallback cleanly to CPU
+          try {
+            if (faceapi.tf) {
+              await faceapi.tf.setBackend('webgl');
+              await faceapi.tf.ready();
+            }
+          } catch {
+            if (faceapi.tf) {
+              await faceapi.tf.setBackend('cpu');
+              await faceapi.tf.ready();
+            }
+          }
+
+          await Promise.all([
+            faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+            faceapi.nets.ageGenderNet.loadFromUri(MODEL_URL),
+          ]);
+
+          ready = true;
+          initError = null;
+          return true;
+        })().catch((err) => {
+          initError = err;
+          initPromise = null;
+          throw err;
+        });
+
+        return initPromise;
+      }
+
+      async function detectFromCanvas(sourceCanvas, options = {}) {
+        await init();
+
+        const sw = sourceCanvas.width || sourceCanvas.naturalWidth || 0;
+        const sh = sourceCanvas.height || sourceCanvas.naturalHeight || 0;
+        if (!sw || !sh) return [];
+
+        const maxDim = options.maxDim || 416;
+        const scale = Math.min(1, maxDim / Math.max(sw, sh));
+        const cw = Math.max(128, Math.round(sw * scale));
+        const ch = Math.max(96, Math.round(sh * scale));
+
+        if (workCanvas.width !== cw || workCanvas.height !== ch) {
+          workCanvas.width = cw;
+          workCanvas.height = ch;
+        }
+
+        workCtx.drawImage(sourceCanvas, 0, 0, cw, ch);
+
+        const detectorOpts = new faceapi.TinyFaceDetectorOptions({
+          inputSize: options.inputSize || 320,
+          scoreThreshold: options.scoreThreshold || 0.28,
+        });
+
+        const results = await faceapi
+          .detectAllFaces(workCanvas, detectorOpts)
+          .withAgeAndGender();
+
+        if (!Array.isArray(results) || !results.length) return [];
+
+        return results.map((r) => {
+          const b = r.detection.box;
+          return {
+            box: {
+              x: b.x / cw,
+              y: b.y / ch,
+              w: b.width / cw,
+              h: b.height / ch,
+            },
+            centerX: (b.x + b.width / 2) / cw,
+            centerY: (b.y + b.height / 2) / ch,
+            score: r.detection.score,
+            age: r.age,
+            gender: r.gender, // 'male' | 'female'
+            genderProbability: r.genderProbability,
+          };
+        });
+      }
+
+      window.AgeGenderEngine = {
+        init,
+        detectFromCanvas,
+        isReady: () => ready,
+        getError: () => initError,
+      };
+    })();
+  </script>
+</body>
+</html>
